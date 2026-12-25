@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+Protocolo baseado em github.com/PianoEthan/FlydigiHelper (GPL-3.0) e github.com/shaoyou11/ha-flydigi-b8x (MIT) -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1020"><title>B8X Control</title>
+<style>
+:root{color-scheme:dark;--a:#2ee6ff}
+body{margin:auto;max-width:440px;padding:14px;background:#0b1020;color:#eef;font-family:system-ui,sans-serif}
+section,.g div{background:#161d33;border-radius:16px;padding:12px;margin-top:10px}
+.g,.r{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;text-align:center}b{display:block;font-size:1.4em}
+button,select{font-size:1em;padding:12px 4px;border-radius:12px;border:1px solid #345;background:#1d2642;color:#eef;width:100%}
+button.on{background:var(--a);color:#000}input[type=range]{width:100%;accent-color:var(--a)}input[type=color]{width:100%;height:40px;border:0;background:none}
+fieldset{border:0;padding:0;margin:0}fieldset:disabled{opacity:.4}
+svg{display:block;margin:auto;width:220px;filter:drop-shadow(0 0 16px var(--a))}canvas{width:100%;height:80px}
+body{background:linear-gradient(160deg,#0f3b2e,#141a33 45%,#5a2f1e) fixed}
+section,.g div{background:#ffffff14;border:1px solid #ffffff30;border-radius:22px;backdrop-filter:blur(12px)}
+#hero{display:flex;align-items:center;justify-content:space-between}#hero svg{width:130px;margin:0}#big2{font-size:2.8em;font-weight:700}
+.g b{font-size:1.1em}#curva{width:100%;height:170px;touch-action:none}
+#roda{width:190px;height:190px;border-radius:50%;margin:10px auto;touch-action:none;background:conic-gradient(red,#ff0,#0f0,#0ff,#00f,#f0f,red);-webkit-mask:radial-gradient(circle,#0000 58%,#000 59%)}
+</style></head><body>
+
+<section id="hero"><div><small>Flydigi B8X</small><div id="big2">--°C</div><small>Placa fria</small></div><svg viewBox="-60 -60 120 120"><rect x="-55" y="-55" width="110" height="110" rx="28" fill="#161d33" stroke="var(--a)" stroke-width="3"/><circle r="45" fill="#080c18"/><g id="fan" fill="#7f8fb5"></g><circle r="14" fill="#1d2642" stroke="var(--a)"/><text id="big" y="4" text-anchor="middle" fill="#fff" font-size="10">--</text></svg></section>
+<button id="con">Conectar ao cooler</button><p id="msg">Feche o app oficial antes de conectar.</p>
+<span id="tc" hidden></span><div class="g"><div>Quente<b id="th">–</b></div><div>RPM<b id="rpm">–</b></div><div>Nível<b id="niv">–</b></div><div>Bateria<b id="bat">–</b></div></div>
+<section><canvas id="graf" width="400" height="80"></canvas><small>Temperatura da placa fria</small></section>
+<fieldset id="f" disabled>
+<section><b>Curva de refrigeração</b><small>Arraste os pontos. Eixo: temperatura do lado quente.</small><canvas id="curva" width="400" height="190"></canvas><button id="auto">Ativar curva</button></section>
+<section><div class="r"><button data-m="0">Auto</button><button data-m="1">Manual</button><button data-m="3">Expert</button></div>
+<p>Refrigeração <span></span><input type="range" id="cold" min="92" max="175"></p>
+<p>Ventoinha <span></span><input type="range" id="wind" min="4000" max="4500" step="100"></p>
+<p>Alvo °C (modo Expert) <span></span><input type="range" id="temp" min="1" max="20"></p></section>
+<section><div class="r"><button id="l1">Luz on</button><button id="l0">Luz off</button></div>
+<p><select id="fx"><option value="11">Fixa</option><option value="5">Respiração</option><option value="3">Arco-íris</option><option value="6">Gradiente</option><option value="4">Troca de cor</option><option value="16">Rotação multicor</option><option value="17">Pulso</option><option value="12">Círculo inteligente</option></select></p>
+<small>Toque num quadrado e escolha a cor na roda</small><div id="roda"></div><div class="r"><input type="color" value="#2ee6ff"><input type="color" value="#ff2e93"><input type="color" value="#8a2eff"><input type="color" value="#2eff7a"></div>
+<p>Brilho<input type="range" id="bri" min="10" max="100" value="80"></p>
+<p>Período do efeito<input type="range" id="per" min="1" max="10" value="5"></p>
+<button id="rgb">Aplicar RGB</button></section>
+<section><button id="prot">Proteção contra frio excessivo</button>
+<p>Desligar em <span></span> min<input type="range" id="min" min="5" max="240" step="5" value="60"></p>
+<div class="r"><button id="t1">Ativar timer</button><button id="t0">Cancelar</button></div></section>
+</fieldset>
+<script>
+const $=i=>document.getElementById(i),all=s=>[...document.querySelectorAll(s)];
+let wr,st,poll,q=Promise.resolve(),drag,rpm=0,ang=0,last=0,hist=[];
+for(let i=0;i<9;i++)$('fan').innerHTML+=`<path d="M0-12C16-18 20-32 12-43C4-32-4-24 0-12Z" transform="rotate(${i*40})"/>`;
+(function spin(t){ang=(ang+rpm*(t-last||0)/6000)%360;last=t;$('fan').setAttribute('transform',`rotate(${ang})`);requestAnimationFrame(spin)})(0);
+const say=t=>$('msg').textContent=t;
+const send=(...b)=>q=q.then(()=>wr.writeValueWithResponse(new Uint8Array(b))).then(()=>new Promise(r=>setTimeout(r,80))).catch(e=>say('Erro: '+e.message));
+const label=e=>{const s=e.parentElement.querySelector('span');if(s)s.textContent=e.value};
+function graph(){const c=$('graf').getContext('2d');c.clearRect(0,0,400,80);const lo=Math.min(...hist)-1,hi=Math.max(...hist)+1;c.strokeStyle='#2ee6ff';c.lineWidth=2;c.beginPath();hist.forEach((v,i)=>c.lineTo(i*400/59,80-(v-lo)/(hi-lo)*80));c.stroke()}
+function status(e){
+ const d=new Uint8Array(e.target.value.buffer);
+ if(d.length!==20||d[0]!==19||d[8]>9)return;
+ const s=v=>v<<24>>24,t=s(d[7])+d[8]/10;
+ st={mode:d[2]>>4,cold:d[3],wind:d[4]*100+d[5],temp:d[6],prot:d[17]&1};
+ rpm=d[12]*100+d[13];
+ $('tc').textContent=$('big').textContent=t.toFixed(1)+'°';
+ $('th').textContent=s(d[9])+'°';$('big2').textContent=t.toFixed(1)+'°C';$('niv').textContent=d[3];follow(s(d[9]));$('rpm').textContent=rpm;
+ hist=[...hist,t].slice(-60);graph();
+ for(const k of ['cold','wind','temp'])if(drag!==k){$(k).value=st[k];label($(k))}
+ all('[data-m]').forEach(b=>b.className=+b.dataset.m===st.mode?'on':'');
+ $('l1').className=d[14]?'on':'';$('l0').className=d[14]?'':'on';$('prot').className=st.prot?'on':'';
+ $('f').disabled=false;
+}
+function set(ch){
+ const v={...st,...ch},lim=(x,a,b)=>Math.min(b,Math.max(a,x));
+ if(![0,1,3].includes(v.mode))return say('Escolha Auto, Manual ou Expert.');
+ const w=lim(v.wind,4000,4500);
+ send(32,v.mode,lim(v.cold,92,175),w/100|0,w%100,v.mode===3?lim(v.temp,1,20):v.temp,92,40,0);send(19);
+}
+$('con').onclick=async()=>{
+ if(!navigator.bluetooth)return say('Abra no Chrome do Android, por um endereço HTTPS.');
+ try{
+  const dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Flydigi B8X'}],optionalServices:[0xffe0]});
+  say('Conectando…');
+  dev.ongattserverdisconnected=()=>{clearInterval(poll);rpm=0;$('f').disabled=true;say('Desconectado.')};
+  const s=await(await dev.gatt.connect()).getPrimaryService(0xffe0);
+  wr=await s.getCharacteristic(0xffe1);
+  const n=await s.getCharacteristic(0xffe4);
+  n.addEventListener('characteristicvaluechanged',status);await n.startNotifications();
+  say('Conectado.');clearInterval(poll);send(19);poll=setInterval(()=>send(19),2000);
+  navigator.wakeLock?.request('screen').catch(()=>{});
+ }catch(e){say('Não conectou: '+e.message)}
+};
+all('[data-m]').forEach(b=>b.onclick=()=>{run(false);set({mode:+b.dataset.m})});
+for(const k of ['cold','wind','temp']){$(k).oninput=e=>{drag=k;label(e.target)};$(k).onchange=e=>{drag=null;set({[k]:+e.target.value})}}
+$('min').oninput=e=>label(e.target);label($('min'));
+$('l1').onclick=()=>{send(16,255);send(19)};$('l0').onclick=()=>{send(16,0);send(19)};
+$('rgb').onclick=()=>{
+ const type=+$('fx').value,cols=all('input[type=color]').map(c=>[1,3,5].map(i=>parseInt(c.value.slice(i,i+2),16)));
+ const n=type===11?1:4,p=new Uint8Array(20);
+ p.set([0x50,type,+$('per').value,n,1,...cols.slice(0,n).flat()]);p[17]=+$('bri').value;
+ p[19]=p.slice(0,19).reduce((a,x)=>a+x,0);
+ send(16,255);send(...p);send(0x51,type);
+ document.documentElement.style.setProperty('--a',pick.value);
+};
+$('prot').onclick=()=>{send(0x32,0,st.prot?0:1);send(19)};
+const timer=on=>{const m=+$('min').value;send(0x60,0,on,m>>8,m&255);say(on?'Timer enviado: '+m+' min':'Timer cancelado.')};
+$('t1').onclick=()=>timer(1);$('t0').onclick=()=>timer(0);
+
+let pts=[2,3,4,5,6,7,8,9,9],on=false,sel=null,pick;
+try{pts=JSON.parse(localStorage.curva)||pts}catch{}
+const X=i=>25+i*44,Y=v=>160-(v-1)*17;
+function draw(){const c=$('curva').getContext('2d');c.clearRect(0,0,400,190);c.font='13px sans-serif';
+ c.beginPath();c.moveTo(X(0),170);pts.forEach((v,i)=>c.lineTo(X(i),Y(v)));c.lineTo(X(8),170);c.fillStyle='#2ee6ff33';c.fill();
+ c.beginPath();pts.forEach((v,i)=>c.lineTo(X(i),Y(v)));c.strokeStyle='#2ee6ff';c.lineWidth=3;c.stroke();
+ pts.forEach((v,i)=>{c.fillStyle='#fff';c.beginPath();c.arc(X(i),Y(v),7,0,7);c.fill();c.fillText(25+i*4+'°',X(i)-10,187)})}
+function run(v){on=v;$('auto').className=v?'on':'';$('auto').textContent=v?'Curva ativa':'Ativar curva'}
+function follow(hot){if(!on||drag)return;const i=Math.max(0,Math.min(8,Math.round((hot-25)/4))),cold=Math.round(92+(pts[i]-1)*83/8);if(st.cold!==cold||st.mode!==1)set({mode:1,cold})}
+function move(e){if(sel===null)return;const r=$('curva').getBoundingClientRect(),y=(e.clientY-r.top)*190/r.height;pts[sel]=Math.max(1,Math.min(9,Math.round((160-y)/17)+1));draw()}
+$('curva').onpointerdown=e=>{const r=e.target.getBoundingClientRect();sel=Math.max(0,Math.min(8,Math.round(((e.clientX-r.left)*400/r.width-25)/44)));e.target.setPointerCapture(e.pointerId);move(e)};
+$('curva').onpointermove=move;
+$('curva').onpointerup=()=>{sel=null;try{localStorage.curva=JSON.stringify(pts)}catch{}};
+$('auto').onclick=()=>run(!on);
+pick=all('input[type=color]')[0];all('input[type=color]').forEach(i=>i.onclick=e=>{e.preventDefault();pick=i;all('input[type=color]').forEach(o=>o.style.outline=o===i?'2px solid #fff':'none')});
+function wheel(e){const r=$('roda').getBoundingClientRect(),a=(Math.atan2(e.clientY-r.top-r.height/2,e.clientX-r.left-r.width/2)*180/Math.PI+450)%360;
+ pick.value='#'+[0,8,4].map(n=>{const k=(n+a/30)%12;return Math.round(255*(.5-.5*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0')}).join('')}
+$('roda').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId);wheel(e)};
+$('roda').onpointermove=e=>{if(e.buttons)wheel(e)};
+$('roda').onpointerup=()=>{if(!$('f').disabled)$('rgb').click()};
+navigator.getBattery?.().then(b=>{const u=()=>$('bat').textContent=Math.round(b.level*100)+'%';u();b.onlevelchange=u});
+draw();
+</script></body></html>
